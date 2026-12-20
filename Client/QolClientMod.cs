@@ -42,6 +42,7 @@ public sealed class QolClientMod : IClientMod
     long _hudClickTicks;
     bool _pointerOverHudButton;
     bool _hudHoverResetPending;
+    long _lastHudPointerEventTicks;
 
     public void Load(IClientContext context)
     {
@@ -132,8 +133,13 @@ public sealed class QolClientMod : IClientMod
             _hudUiRetryDelay = 2f;
         }
         EnsureHudButtonTopmost();
-        var pointer = context.Game.Input.MousePosition;
-        TrackHudButtonPointer(pointer.X, pointer.Y);
+        // Mouse-move events are authoritative while they are arriving. The cursor snapshot can lag
+        // behind the latest event; only poll it after the event stream has been quiet for 200 ms.
+        if (Stopwatch.GetTimestamp() - _lastHudPointerEventTicks >= Stopwatch.Frequency * 200 / 1000)
+        {
+            var pointer = context.Game.Input.MousePosition;
+            TrackHudButtonPointer(pointer.X, pointer.Y);
+        }
     }
 
     // Panels such as the stash are added to the HUD later and draw above earlier children. Re-append the
@@ -325,11 +331,14 @@ public sealed class QolClientMod : IClientMod
     void OnMouseHudButton(MouseEventArgs e)
     {
         if (_unloading || _ctx is not { } context || !context.Game.Screens.IsInGame) return;
+        _lastHudPointerEventTicks = Stopwatch.GetTimestamp();
         if (e.Kind == InputEventKind.Move)
         {
             TrackHudButtonPointer(e.X, e.Y);
             return;
         }
+        if (e.Kind is InputEventKind.Down or InputEventKind.Up)
+            TrackHudButtonPointer(e.X, e.Y);
         // Do not consume the event: the native UI must still see the matching mouse-down/up to clear
         // its hover/pressed visual state. The click handler is debounced against repeat calls.
         if (e.Kind == InputEventKind.Down && e.Button == MouseButton.Left)
