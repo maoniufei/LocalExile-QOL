@@ -39,6 +39,7 @@ public sealed class QolClientMod : IClientMod
     float _hudLayoutWidth = -1f;
     float _hudLayoutHeight = -1f;
     bool _hudTopmostWarned;
+    GamePanel _hudTopmostPanels = (GamePanel)(-1);
     long _hudClickTicks;
     bool _pointerOverHudButton;
     bool _hudHoverResetPending;
@@ -132,7 +133,16 @@ public sealed class QolClientMod : IClientMod
             CloseHudButton();
             _hudUiRetryDelay = 2f;
         }
-        EnsureHudButtonTopmost();
+        // GetChildren() lists our managed frame before the native HUD children regardless of the real
+        // z-order, so checking the last child every frame caused an endless remove/append cycle while
+        // the pointer was moving. Only raise the button when the set of open HUD panels changes (or
+        // after it was rebuilt); otherwise leave its z-order untouched.
+        GamePanel activePanels = context.Game.Screens.ActivePanels;
+        if (activePanels != _hudTopmostPanels)
+        {
+            EnsureHudButtonTopmost();
+            _hudTopmostPanels = activePanels;
+        }
         // Mouse-move events are authoritative while they are arriving. The cursor snapshot can lag
         // behind the latest event; only poll it after the event stream has been quiet for 200 ms.
         if (Stopwatch.GetTimestamp() - _lastHudPointerEventTicks >= Stopwatch.Frequency * 200 / 1000)
@@ -142,8 +152,9 @@ public sealed class QolClientMod : IClientMod
         }
     }
 
-    // Panels such as the stash are added to the HUD later and draw above earlier children. Re-append the
-    // button frame as the last HUD child so it stays visible and clickable while a panel is open.
+    // Panels such as the stash are added to the HUD later and draw above earlier children. Raise the
+    // button once when the active panels change; doing this every frame made the native Button lose
+    // its matching hover-leave events while the pointer moved between adjacent HUD buttons.
     void EnsureHudButtonTopmost()
     {
         if (_hudFrame is null || !_hudFrame.Visible) return;
@@ -152,11 +163,9 @@ public sealed class QolClientMod : IClientMod
             IUiControl frame = _hudFrame;
             IUiControl? parent = frame.Parent;
             if (parent is null) return;
-            var siblings = parent.GetChildren();
-            int count = siblings.Count;
-            if (count > 0 && siblings[count - 1].NativeHandle == frame.NativeHandle) return;
             parent.RemoveChild(frame);
             parent.AddChild(frame, -1);
+            _ctx?.Logger.Info("qolhub: HUD button raised after active panels changed");
         }
         catch (Exception e)
         {
@@ -188,6 +197,7 @@ public sealed class QolClientMod : IClientMod
         _hudLayoutHeight = -1f;
         _pointerOverHudButton = false;
         _hudHoverResetPending = false;
+        _hudTopmostPanels = (GamePanel)(-1);
     }
 
     bool CreateHudButton(IClientContext context, IUiControl hud)
