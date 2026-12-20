@@ -32,7 +32,7 @@ public interface IQolFeature : IDisposable
 /// </summary>
 public sealed class QolMod : IMod, IDisposable
 {
-    public sealed record Settings(bool Greeting = true, int Port = 6136, string FilterFolder = "");
+    public sealed record Settings(bool Greeting = true, int Port = 6136, string FilterFolder = "", bool ShowHudButton = true);
 
     readonly CancellationTokenSource _stop = new();
     readonly ConcurrentDictionary<string, bool> _greeted = new(StringComparer.Ordinal);
@@ -52,7 +52,7 @@ public sealed class QolMod : IMod, IDisposable
         string page = Path.Combine(mod.Folder, "qol.html");
         _page = File.Exists(page) ? File.ReadAllText(page) : "<p>qol.html is missing</p>";
 
-        _features = [new QolFilter(Path.Combine("data", "mods", id), _settings.FilterFolder, mod.Log),
+        _features = [new QolFilter(Path.Combine("data", "mods", id), _settings.FilterFolder, mod.Log, () => _settings.ShowHudButton),
             new AutoFlask(Path.Combine("data", "mods", id), mod.Log)];
         foreach (var feature in _features) feature.Load(mod);
 

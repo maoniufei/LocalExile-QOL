@@ -20,7 +20,7 @@ using GameServer.Modding;
 /// A loot filter cannot read a score, so an item above the threshold drops identified and another one unidentified, and a few
 /// rules at the top of the player's loot filter highlight the first and dim or hide the second.
 /// </summary>
-public sealed class QolFilter(string dataFolder, string filterFolder, Action<string> log) : IQolFeature
+public sealed class QolFilter(string dataFolder, string filterFolder, Action<string> log, Func<bool> showHudButton) : IQolFeature
 {
     public string Id => "filter";
     public string Name => "QOL Filter";
@@ -51,7 +51,7 @@ public sealed class QolFilter(string dataFolder, string filterFolder, Action<str
         GameEvents.GroundItemPreparing.Add(mod.Manifest.Id, Prepared);
         GameEvents.PlayerEntered.Add(mod.Manifest.Id, player => { Entered(player); return Task.CompletedTask; });
         GameEvents.Command(mod.Manifest.Id, "score", "/score (the score of the item you hold; or /score <inventory id> <item id>)", TellScore);
-        _link = new(() => { var k = Shortcut; return new(_choices.ClickScore, k.Ctrl, k.Shift, k.Alt, k.Key, k.Mouse); }, _log);
+        _link = new(() => { var k = Shortcut; return new(_choices.ClickScore, k.Ctrl, k.Shift, k.Alt, k.Key, k.Mouse, showHudButton()); }, _log);
         _link.Load(mod.Manifest.Id);
         // QOL Item improves an item after it dropped, then asks here again with the result.
         AppDomain.CurrentDomain.SetData("qolfilter.judge", (Func<Player, Item, Item>)Judge);

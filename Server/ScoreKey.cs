@@ -36,7 +36,7 @@ public sealed record ScoreKey(bool Ctrl = false, bool Shift = false, bool Alt = 
 }
 
 /// <summary>What the client half receives (same record in Client/QolClientMod.cs).</summary>
-public sealed record QolScoreKey(bool On, bool Ctrl, bool Shift, bool Alt, int Key, int Mouse);
+public sealed record QolScoreKey(bool On, bool Ctrl, bool Shift, bool Alt, int Key, int Mouse, bool ShowHudButton = true);
 
 /// <summary>Sends the shortcut to the client half of every player who has it: when they connect, at each area and after a
 /// change on the page.</summary>
@@ -63,6 +63,8 @@ public sealed class ScoreKeyLink(Func<QolScoreKey> current, Action<string> log) 
             if (why != "left the area") _players.TryRemove(Program.PlayerOf(player).Character, out _);
             return Task.CompletedTask;
         });
+        // A settings-file change reloads qolhub while the player is already in game: push the new choice now.
+        foreach (var player in Program.InGame.Keys) _ = Send(player);
     }
 
     public void SendAll() { foreach (var player in _players.Values) _ = Send(player); }

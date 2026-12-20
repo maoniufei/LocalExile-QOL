@@ -11,6 +11,12 @@ each update adds a feature.
 
 The page only opens on the computer that runs the server.
 
+## QOL button
+
+The **QOL Mods** button sits at the lower left of the HUD. Click it to open the same page as `/qolmod`.
+
+To hide the button, turn off **Show the in-game button** (`showHudButton`) in the mod's settings. The `/qolmod` command keeps working.
+
 ## See an item's score
 
 **Ctrl + left click an item**: its score appears in the chat, for example `Ruby Ring: 187`. The higher, the better.

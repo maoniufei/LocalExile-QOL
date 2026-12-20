@@ -7,6 +7,12 @@
       "label": "Login message",
       "description": "One chat line when you log in, to remind you of /qolmod. Everything else is set on the QOL page."
     },
+    "showHudButton": {
+      "type": "bool",
+      "default": true,
+      "label": "Show the in-game button",
+      "description": "Show the QOL Mods button at the lower left of the game screen. When hidden, the /qolmod command still opens the QOL page."
+    },
     "port": {
       "type": "integer",
       "default": 6136,

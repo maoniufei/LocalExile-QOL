@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using LocalExile.Client.Sdk;
 using LocalExile.Client.Sdk.Engine;
@@ -6,7 +7,7 @@ namespace LocalExile.Mods.Qol.Client;
 
 /// <summary>The shortcut chosen on the page (same record in Server/ScoreKey.cs). Key: a Windows virtual-key code, or 0 for
 /// Mouse: 1 left, 2 right, 3 middle, 4 and 5 the side buttons.</summary>
-public sealed record QolScoreKey(bool On, bool Ctrl, bool Shift, bool Alt, int Key, int Mouse);
+public sealed record QolScoreKey(bool On, bool Ctrl, bool Shift, bool Alt, int Key, int Mouse, bool ShowHudButton = true);
 
 /// <summary>The client half of QOL: the shortcut (Ctrl + left click until the server says otherwise) on an item (inventory,
 /// worn gear or stash) sends "/score (inventory id) (item id)"; the server half answers with the item's score. The key or
@@ -15,11 +16,39 @@ public sealed class QolClientMod : IClientMod
 {
     IClientContext? _ctx;
     QolScoreKey _key = new(true, true, false, false, 0, 1);
+    bool _unloading;
+
+    // Native HUD quick button, using the game's own Button. The 140-wide left-hand button keeps its
+    // left edge at 328.4, so this one shares its top (1348.6) and height (36) and sits 8 units to
+    // the right of its new right edge (468.4).
+    const float HudButtonWidth = 124f;
+    const float HudButtonHeight = 36f;
+    const float HudButtonCentreX = 0.2103f;
+    const float HudButtonCentreY = 0.8541f;
+    const string HudButtonText = "QOL Mods";
+    const string HudButtonTextColour = "rgb( 253, 192, 118 )";
+    IUiWindow? _hudWindow;
+    IUiControl? _hudFrame;
+    IButton? _hudButton;
+    ILabel? _hudLabel;
+    IDisposable? _hudFileReg;
+    string _hudRootId = string.Empty;
+    nint _hudNativeHandle;
+    int _hudUiSequence;
+    float _hudUiRetryDelay;
+    float _hudLayoutWidth = -1f;
+    float _hudLayoutHeight = -1f;
+    bool _hudTopmostWarned;
+    long _hudClickTicks;
+    bool _pointerOverHudButton;
+    bool _hudHoverResetPending;
 
     public void Load(IClientContext context)
     {
         _ctx = context;
+        _unloading = false;
         context.TrackDisposable(context.Game.Input.OnMouse(OnMouse, priority: 5, allowWhenTextInputFocused: false));
+        context.TrackDisposable(context.Game.Input.OnMouse(OnMouseHudButton, priority: 100, allowWhenTextInputFocused: true));
         context.TrackDisposable(context.Game.Input.OnKey(OnKey, priority: 5, allowWhenTextInputFocused: false));
         context.TrackDisposable(context.Net.OnGameThread<QolScoreKey>(key =>
         {
@@ -27,10 +56,285 @@ public sealed class QolClientMod : IClientMod
             _key = key;
             context.Logger.Info($"qolhub: shortcut is now {key}");
         }));
+        context.Game.Frame += OnFrame;
         context.Logger.Info("qolhub: ready, Ctrl + left click on an item shows its score");
     }
 
-    public void Unload() => _ctx = null;
+    public void Unload()
+    {
+        _unloading = true;
+        CloseHudButton();
+        if (_ctx is { } context) context.Game.Frame -= OnFrame;
+        _ctx = null;
+    }
+
+    void OnFrame(float deltaSeconds)
+    {
+        if (_unloading || _ctx is not { } context) return;
+        if (!_key.ShowHudButton)
+        {
+            // Destroy instead of only hiding, so a button hidden while hovered cannot keep a stale highlight.
+            CloseHudButton();
+            return;
+        }
+        if (_hudUiRetryDelay > 0f) _hudUiRetryDelay -= deltaSeconds;
+
+        if (!context.Game.Screens.IsInGame)
+        {
+            HideHudButton();
+            return;
+        }
+
+        IUiControl? hud = null;
+        try { hud = context.Game.Screens.GetPanelControl(GamePanel.Hud); } catch { }
+        if (hud is null || hud.NativeHandle == 0)
+        {
+            HideHudButton();
+            return;
+        }
+
+        if (_hudNativeHandle != 0 && _hudNativeHandle != hud.NativeHandle)
+            CloseHudButton();
+        _hudNativeHandle = hud.NativeHandle;
+
+        if (_hudHoverResetPending)
+        {
+            _hudHoverResetPending = false;
+            context.Logger.Info("qolhub: HUD button hover reset after pointer leave");
+            CloseHudButton();
+            _hudNativeHandle = hud.NativeHandle;
+        }
+
+        if (_hudFrame is null)
+        {
+            CloseHudButton();
+            _hudNativeHandle = hud.NativeHandle;
+            if (_hudUiRetryDelay > 0f) return;
+            if (!CreateHudButton(context, hud))
+            {
+                _hudUiRetryDelay = 2f;
+                return;
+            }
+        }
+
+        UiRect screen = hud.Rect;
+        if (_hudLayoutWidth != screen.Width || _hudLayoutHeight != screen.Height)
+            LayoutHudButton(screen);
+
+        try
+        {
+            if (_hudFrame is not null && !_hudFrame.Visible) _hudFrame.Visible = true;
+        }
+        catch (Exception e)
+        {
+            context.Logger.Warn($"qolhub: HUD button visibility failed: {e.Message}");
+            CloseHudButton();
+            _hudUiRetryDelay = 2f;
+        }
+        EnsureHudButtonTopmost();
+        var pointer = context.Game.Input.MousePosition;
+        TrackHudButtonPointer(pointer.X, pointer.Y);
+    }
+
+    // Panels such as the stash are added to the HUD later and draw above earlier children. Re-append the
+    // button frame as the last HUD child so it stays visible and clickable while a panel is open.
+    void EnsureHudButtonTopmost()
+    {
+        if (_hudFrame is null || !_hudFrame.Visible) return;
+        try
+        {
+            IUiControl frame = _hudFrame;
+            IUiControl? parent = frame.Parent;
+            if (parent is null) return;
+            var siblings = parent.GetChildren();
+            int count = siblings.Count;
+            if (count > 0 && siblings[count - 1].NativeHandle == frame.NativeHandle) return;
+            parent.RemoveChild(frame);
+            parent.AddChild(frame, -1);
+        }
+        catch (Exception e)
+        {
+            if (!_hudTopmostWarned && _ctx is { } context)
+            {
+                _hudTopmostWarned = true;
+                context.Logger.Warn($"qolhub: HUD button topmost reorder failed: {e.Message}");
+            }
+        }
+    }
+
+    void HideHudButton()
+    {
+        CloseHudButton();
+    }
+
+    void CloseHudButton()
+    {
+        try { _hudFrame?.Destroy(); } catch { }
+        _hudFrame = null;
+        _hudWindow = null;
+        _hudButton = null;
+        _hudLabel = null;
+        try { _hudFileReg?.Dispose(); } catch { }
+        _hudFileReg = null;
+        _hudRootId = string.Empty;
+        _hudNativeHandle = 0;
+        _hudLayoutWidth = -1f;
+        _hudLayoutHeight = -1f;
+        _pointerOverHudButton = false;
+        _hudHoverResetPending = false;
+    }
+
+    bool CreateHudButton(IClientContext context, IUiControl hud)
+    {
+        try
+        {
+            int sequence = ++_hudUiSequence;
+            string rootId = $"qolhub_hud_root_{sequence}";
+            string virtualPath = $"Metadata/UI/Mods/QolHub/QuickOpen_{sequence}.ui";
+            _hudFileReg = context.Game.Files.RegisterVirtualTextFile(virtualPath, BuildHudButtonUi(rootId), priority: 60);
+            _hudWindow = context.Game.Ui.CreateWindowInto(hud, virtualPath, rootId);
+            _hudButton = _hudWindow is { IsOpen: true } ? _hudWindow.Find<IButton>("qolhub_hud_button") : null;
+            _hudLabel = _hudWindow is { IsOpen: true } ? _hudWindow.Find<ILabel>("qolhub_hud_label") : null;
+            _hudFrame = _hudWindow is { IsOpen: true } ? (_hudWindow.Find<IUiControl>(rootId) ?? _hudWindow as IUiControl) : null;
+            if (_hudWindow is null || _hudWindow.NativeHandle == 0 || !_hudWindow.IsOpen || _hudButton is null || _hudLabel is null || _hudFrame is null)
+            {
+                context.Logger.Warn("qolhub: could not create the native HUD button");
+                CloseHudButton();
+                return false;
+            }
+            _hudRootId = rootId;
+            _hudLabel.Text = HudButtonText;
+            _hudLabel.ForegroundColor = HudButtonTextColour;
+            _hudNativeHandle = hud.NativeHandle;
+            context.Logger.Info("qolhub: native HUD button created");
+            return true;
+        }
+        catch (Exception e)
+        {
+            context.Logger.Warn($"qolhub: native HUD button failed: {e.Message}");
+            CloseHudButton();
+            return false;
+        }
+    }
+
+    static string BuildHudButtonUi(string rootId)
+    {
+        string w = HudButtonWidth.ToString(CultureInfo.InvariantCulture);
+        string h = HudButtonHeight.ToString(CultureInfo.InvariantCulture);
+        return $"""
+            // QOL HUD quick button (native game Button, the same primitive as the Shop button)
+            <DEFINITIONS>
+            begin Frame
+                id = {rootId};
+                size = {w}, {h};
+                visible = true;
+                mouse_enabled = true;
+                begin Button
+                    id = qolhub_hud_button;
+                    location = 0, 0;
+                    size = {w}, {h};
+                    text = "";
+                    begin Label
+                        id = qolhub_hud_label;
+                        location = 0, 0;
+                        size = {w}, {h};
+                        auto_size = false;
+                        text_align = MiddleCentre;
+                        font = Fonts.SmallNormalSC;
+                        foreground_colour = {HudButtonTextColour};
+                        text = "";
+                    end
+                end
+            end
+            """;
+    }
+
+    void LayoutHudButton(UiRect screen)
+    {
+        if (_hudFrame is null) return;
+        try
+        {
+            float centreX = screen.X + screen.Width * HudButtonCentreX;
+            float centreY = screen.Y + screen.Height * HudButtonCentreY;
+            float left = centreX - HudButtonWidth * 0.5f;
+            float top = centreY - HudButtonHeight * 0.5f;
+            _hudFrame.MoveTo(left, top);
+            _hudLayoutWidth = screen.Width;
+            _hudLayoutHeight = screen.Height;
+        }
+        catch (Exception e)
+        {
+            if (_ctx is { } context)
+                context.Logger.Warn($"qolhub: HUD button layout failed: {e.Message}");
+        }
+    }
+
+    void OnHudButtonClicked()
+    {
+        if (_unloading || _ctx is not { } context || !context.Game.Screens.IsInGame) return;
+        long now = Stopwatch.GetTimestamp();
+        if (now - _hudClickTicks < Stopwatch.Frequency / 3) return;
+        _hudClickTicks = now;
+        context.Logger.Info("qolhub: HUD button clicked");
+        context.Game.Chat.SendLine("/qolmod");
+    }
+
+    // Native Button hover can stick if its leave event is missed while panels reorder the HUD.
+    // Track both mouse moves and the actual cursor; mark a reset and rebuild on the next frame.
+    void TrackHudButtonPointer(float x, float y)
+    {
+        if (_hudFrame is null || !_hudFrame.Visible)
+        {
+            _pointerOverHudButton = false;
+            return;
+        }
+        bool inside = IsHudButtonPoint(x, y);
+        if (_pointerOverHudButton && !inside) _hudHoverResetPending = true;
+        _pointerOverHudButton = inside;
+    }
+
+    bool IsHudButtonPoint(float x, float y)
+    {
+        try
+        {
+            if (_hudFrame is not { Visible: true } frame) return false;
+            // Mouse input is in overlay screen pixels; the native Rect is in HUD UI units.
+            OverlayState display = _ctx?.Game.Overlay.GetState() ?? OverlayState.Empty;
+            if (display.DisplayWidth > 0f && display.DisplayHeight > 0f
+                && _hudLayoutWidth > 0f && _hudLayoutHeight > 0f)
+            {
+                x *= _hudLayoutWidth / display.DisplayWidth;
+                y *= _hudLayoutHeight / display.DisplayHeight;
+            }
+            UiRect rect = _hudButton?.Rect ?? frame.Rect;
+            return x >= rect.X && x <= rect.X + rect.Width && y >= rect.Y && y <= rect.Y + rect.Height;
+        }
+        catch { return false; }
+    }
+
+    bool HandleHudButtonClick(float x, float y)
+    {
+        if (IsHudButtonPoint(x, y))
+        {
+            OnHudButtonClicked();
+            return true;
+        }
+        return false;
+    }
+
+    void OnMouseHudButton(MouseEventArgs e)
+    {
+        if (_unloading || _ctx is not { } context || !context.Game.Screens.IsInGame) return;
+        if (e.Kind == InputEventKind.Move)
+        {
+            TrackHudButtonPointer(e.X, e.Y);
+            return;
+        }
+        // Do not consume the event: the native UI must still see the matching mouse-down/up to clear
+        // its hover/pressed visual state. The click handler is debounced against repeat calls.
+        if (e.Kind == InputEventKind.Down && e.Button == MouseButton.Left)
+            HandleHudButtonClick(e.X, e.Y);
+    }
 
     void OnMouse(MouseEventArgs e)
     {
