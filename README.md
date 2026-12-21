@@ -31,8 +31,9 @@ To hide the button, turn off **Show the in-game button** (`showHudButton`) in th
 
 ## QOL Filter
 
-Pick the stats you want. When a magic or rare item beats the one you're wearing, it drops **identified**; the others drop
-unidentified.
+The concept is simple: if an item on the ground is identified, it means that, overall, it is superior to the piece you have equipped.
+
+By default, every stat carries the same weight. You can adjust the value of each one to suit your build.
 
 1. Turn QOL Filter on, open its page and choose the loot filter you use in game. QOL adds a few rules at the top of it.
 2. In game, reload the filter: *Options > Game > Item Filter*, the button next to its name. Do it after each change on the
@@ -49,14 +50,36 @@ Good to know:
 - The official game reads the same loot filter files. Turn QOL Filter off to take its rules out of yours; do it before you
   uninstall the mod too.
 
-## Auto Flask
+## QOL Flask
 
-Drinks your flasks for you, with the normal charges and effects.
+Automatically drinks your life and mana flasks, and your utility flasks in combat or on the move. They keep their normal
+charges and effects.
 
 - Life and mana flasks: when your life or mana falls under the percentage you choose.
 - Utility flasks: when an enemy is close. Quicksilver: while you move.
 - **0 means never**, for each percentage and for the distance.
 - Use only one mod that drinks flasks at a time.
+
+## QOL Campaign
+
+All paths are open without doing the quests, and so is the Labyrinth. Act 5
+gets a portal straight to Kitava, and the portal to the last boss of act 9 is open when you arrive. The bosses are still
+there to fight.
+
+Turn on the other parts you want:
+
+- **Passive quest points**: killing the last boss of an act gives the passive points of the quests you skipped in that act.
+- **Bonus points** (off at first): extra passive points for each act you finish, 1 per act by default.
+- **Experience**: a monster above your level gives **more** experience (+5% per level, up to +100%) instead of the usual
+  penalty.
+
+Good to know:
+
+- Change area after you turn the mod on, to open the paths.
+- Each character gets its points only once per act. They stay if you turn the mod off, and the skipped quests won't give
+  their points again.
+- A character that already finished acts gets their points as soon as you turn the option on.
+- The settings are for everyone who plays on your server.
 
 Your settings are in `data/mods/qolhub/` and are kept when the mod is updated.
 
@@ -67,7 +90,8 @@ on the server.
 
 Fixes, ideas and translations are welcome: open an issue, or fork this repository and send a pull request.
 
-- The code is in `Server/`: `Qol.cs` is the page and the menu, and each QOL mod has its own file (`QolFilter.cs`, `AutoFlask.cs`).
+- The code is in `Server/`: `Qol.cs` is the page and the menu, and each QOL mod has its own file (`QolFilter.cs`, `AutoFlask.cs`,
+  `QolCampaign.cs`).
 - `Client/` is the shortcut in game (`qolhub.Client.dll`); `ScoreKey.cs` sends it the player's choice, through
   `ServerBridgeLite.cs` (a file of LECE, do not edit it).
 - `qol.html` is the page, and `defaults.json` holds the default stats and scores of QOL Filter.

@@ -86,6 +86,8 @@
   .keybox.wait { border-color: #e6c87a; color: #e6c87a; background: #2b2718; }
   .never { color: #ff8a7a; }
   .keyhelp { color: #9ab; font-size: 12.5px; } .keyhelp.bad { color: #ff8a7a; }
+  #campaignOptions .options > b { display: block; color: #e6c87a; font-size: 15px; margin: 8px 0 2px; }
+  #campaignOptions .help { margin: 0 0 6px; }
   .fbody { padding: 0 0 8px 28px; }
 </style>
 </head>
@@ -114,6 +116,10 @@
   <div id="profiles"></div>
   <div id="view"><p class="help">Pick an item type on the left to choose its stats.</p></div>
 </div>
+</div>
+<div id="campaign" class="page" hidden>
+  <p class="help">A faster, more rewarding campaign. Changes apply at once. Each character gets its points only once.</p>
+  <div id="campaignOptions"></div>
 </div>
 <div id="flask" class="page" hidden>
   <p class="help">Drinks your flasks for you, with the normal charges and effects. Changes apply at once. <b>0 means never.</b></p>
@@ -411,7 +417,7 @@ $('#pRen').onclick = () => { const n = prompt('New name for "' + $('#preset').va
 $('#pDel').onclick = () => { if (confirm('Delete the profile "' + $('#preset').value + '"?')) preset('delete'); };
 $('#find').oninput = drawList;
 
-// ---- Auto Flask. An emptied box is not a 0: it goes back to its value.
+// ---- QOL Flask. An emptied box is not a 0: it goes back to its value.
 async function loadFlask(o) {
   const f = o || await get('/autoflask/options');
   const number = (key, max, unit) => `<input type="number" data-f="${key}" value="${f[key]}" min="0" max="${max}"> ${unit}${f[key] === 0 ? ' <b class="never">never</b>' : ''}`;
@@ -430,8 +436,37 @@ async function loadFlask(o) {
   });
 }
 
+// ---- QOL Campaign. An emptied box goes back to its value.
+async function loadCampaign(o) {
+  const c = o || await get('/campaign/options');
+  const number = (key, max, unit, zero) => `<input type="number" data-c="${key}" value="${c[key]}" min="0" max="${max}"> ${unit}${c[key] === 0 ? ` <b class="never">${zero}</b>` : ''}`;
+  const tick = key => `<input type="checkbox" data-c="${key}" ${c[key] ? 'checked' : ''}>`;
+  $('#campaignOptions').innerHTML = `
+    <div class="options"><b>Open paths</b>
+      <p class="help">Always on with QOL Campaign. The paths a quest keeps closed are open: gates, walls, exits, the Labyrinth. The bosses are still there, and a path guarded by a boss opens when it dies. Change area after you turn the mod on.</p></div>
+    <div class="options"><b>Passive quest points</b>
+      <p class="help">When you kill the last boss of an act, you get the passive points of the quests you skipped in that act. Those quests won't give their points again.</p>
+      <label class="opt"><span>Passive quest points for finishing an act</span>${tick('actPoints')}</label></div>
+    <div class="options"><b>Bonus points</b>
+      <p class="help">When you finish an act by killing its last boss, you can also get extra passive points, on top of the quest points.</p>
+      <label class="opt"><span>Bonus points for finishing an act</span>${tick('bonusPoints')}</label>
+      <label class="opt"><span>Bonus per act</span>${number('bonusPerAct', 5, 'point(s)', 'no bonus')}</label></div>
+    <div class="options"><b>Experience</b>
+      <p class="help">Normally, a monster far above your level gives almost no experience. With this, it gives more than usual. Monsters far below your level keep their penalty.</p>
+      <label class="opt"><span>Bonus against stronger monsters</span>${tick('xpBonus')}</label>
+      <label class="opt"><span>Bonus per level above you</span>${number('xpPerLevel', 50, '%', 'no bonus, but no penalty either')}</label>
+      <label class="opt"><span>Maximum bonus</span>${number('xpMax', 500, '%', 'no bonus, but no penalty either')}</label></div>
+    <div class="options"><label class="opt"><span>Tell me in the chat when I get points</span>${tick('announce')}</label></div>`;
+  const send = async body => {
+    const r = await fetch('/campaign/options', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    loadCampaign(r.ok ? await r.json() : null);
+  };
+  document.querySelectorAll('[data-c]').forEach(e => e.onchange = () =>
+    e.type === 'number' && e.value === '' ? loadCampaign(c) : send({ [e.dataset.c]: e.type === 'checkbox' ? e.checked : Math.round(+e.value) }));
+}
+
 // ---- the menu and the pages: #filter in the address is the QOL Filter page, nothing is the menu.
-const pages = { filter: { view: '#body', open() { loadPresets(); loadOptions(); loadCharacters(); loadClasses(); } }, autoflask: { view: '#flask', open() { loadFlask(); } } };
+const pages = { filter: { view: '#body', open() { loadPresets(); loadOptions(); loadCharacters(); loadClasses(); } }, autoflask: { view: '#flask', open() { loadFlask(); } }, campaign: { view: '#campaign', open() { loadCampaign(); } } };
 let mods = [];
 const toggleOf = m => `<label class="switch"><span>${m.enabled ? 'On' : 'Off'}</span><input type="checkbox" data-mod="${esc(m.id)}" aria-label="${esc(m.name)} on or off" ${m.enabled ? 'checked' : ''}></label>`;
 function draw() {

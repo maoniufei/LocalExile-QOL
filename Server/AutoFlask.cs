@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 using GameServer.Modding;
 
 /// <summary>
-/// Auto Flask: drinks the flasks for the player, the same way a flask key does (Game.UseFlask / Game.UseUtilityFlask), so
+/// QOL Flask: drinks the flasks for the player, the same way a flask key does (Game.UseFlask / Game.UseUtilityFlask), so
 /// the charges, the effects and the display are the game's.
 /// - Life and mana: when they fall under the chosen percentage. One flask at a time for each: never while another one still
 ///   heals, even one drunk by hand.
@@ -24,7 +24,7 @@ public sealed class AutoFlask(string dataFolder, Action<string> log) : IQolFeatu
     sealed class Watch { public double Since; public bool Busy; public double LifeUntil, ManaUntil, LifeRecovering; }
 
     public string Id => "autoflask";
-    public string Name => "Auto Flask";
+    public string Name => "QOL Flask";
     public string Description => "Drinks your flasks for you: life and mana when they get low, the others in combat or on the move.";
     public bool Enabled => settings.Enabled;
     public string Hint => "";
